@@ -4,7 +4,7 @@ set -euo pipefail
 BASE_URL="https://lerma-dev.github.io/apps/local-tunes"
 REPO_URL="https://github.com/lerma-dev/local-tunes-desktop/releases/download"
 RELEASES_API="https://api.github.com/repos/lerma-dev/local-tunes-desktop/releases"
-FALLBACK_RELEASE_TAG="linux-v1.0.1"
+FALLBACK_RELEASE_TAG="linux-v1.0.2"
 
 # Verificar arquitectura del sistema
 arch="$(uname -m)"
