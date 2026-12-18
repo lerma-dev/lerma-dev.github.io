@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RELEASE_TAG="linux-v1.0.1"
+RELEASE_TAG="linux-v1.0.2"
 BASE_URL="https://lerma-dev.github.io/apps/local-tunes"
 REPO_URL="https://github.com/lerma-dev/local-tunes-desktop/releases/download"
 
