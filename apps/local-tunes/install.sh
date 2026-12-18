@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RELEASE_TAG="linux-v1.0.0"
+RELEASE_TAG="linux-v1.0.1"
 BASE_URL="https://lerma-dev.github.io/apps/local-tunes"
 REPO_URL="https://github.com/lerma-dev/local-tunes-desktop/releases/download"
 
@@ -21,10 +21,13 @@ case "$arch" in
 esac
 
 # Rutas de archivos a extraer
-TARBALL_URL="${REPO_URL}/${RELEASE_TAG}/LocalTunes-${PKG_ARCH}.tar.gz"
+TARBALL_NAME="LocalTunes-${PKG_ARCH}.tar.gz"
+TARBALL_URL="${REPO_URL}/${RELEASE_TAG}/${TARBALL_NAME}"
+CHECKSUM_URL="${BASE_URL}/SHA256SUMS"
 DESKTOP_URL="${BASE_URL}/l-tunes.desktop"
 ICON_URL="${BASE_URL}/l-tunes.svg"
 UNINSTALL_URL="${BASE_URL}/uninstall.sh"
+UPDATE_URL="${BASE_URL}/update.sh"
 
 #Rutas de carpetas en donde se van a extraer los archivos
 appId=local-tunes
@@ -36,6 +39,7 @@ icon=$data/icons/hicolor/scalable/apps
 
 TARGET_BIN=$lib/local-tunes
 TARGET_UNINSTALL=$lib/uninstall.sh
+TARGET_UPDATE=$lib/update.sh
 TARGET_DESKTOP=$desktop/l-tunes.desktop
 TARGET_ICON=$icon/l-tunes.svg
 TARGET_CMD=$bin/$appId
@@ -146,6 +150,47 @@ refresh() {
 
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || err "Se requiere '$1' para continuar."
+}
+
+verify_tarball() {
+  local tarball="$1"
+  local sums="$2"
+  local name="$3"
+  local expected actual
+
+  expected="$(awk -v f="$name" -v tag="$RELEASE_TAG" '
+    /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+    NF == 1 {
+      section = $1
+      gsub(/^\[|\]$/, "", section)
+      sub(/:$/, "", section)
+      next
+    }
+    {
+      n = $2
+      sub(/^\*/, "", n)
+      sub(/^\.\//, "", n)
+      if (section == "") {
+        if (n == f) { print $1; exit }
+      } else if (section == tag && n == f) {
+        print $1; exit
+      }
+    }
+  ' "$sums")"
+
+  if [ -z "$expected" ]; then
+    printf "No se encontró la suma SHA-256 de %s en %s\n" "$name" "$sums" >&2
+    return 1
+  fi
+
+  actual="$(sha256sum "$tarball" | awk '{print $1}')"
+  if [ "$actual" != "$expected" ]; then
+    printf "La suma SHA-256 no coincide para %s\n  esperado: %s\n  obtenido: %s\n" \
+      "$name" "$expected" "$actual" >&2
+    return 1
+  fi
+
+  printf "%s  %s\n" "$actual" "$name"
 }
 
 prepare_root() {
@@ -259,6 +304,8 @@ install_system_deps() {
 # Proceso de instalacion y extracion de los archivos
 need_cmd curl
 need_cmd tar
+need_cmd sha256sum
+need_cmd awk
 
 draw_bar 2 "Verificando entorno (${PKG_ARCH})"
 printf "\n"
@@ -267,23 +314,29 @@ install_system_deps
 
 mkdir -p "$lib" "$bin" "$desktop" "$icon"
 
-run_with_progress 35 65 "Descargando LocalTunes-${PKG_ARCH}.tar.gz" "${TMP_DIR}/dl.log" \
-  curl -fsSL "$TARBALL_URL" -o "${TMP_DIR}/LocalTunes-${PKG_ARCH}.tar.gz"
+run_with_progress 35 60 "Descargando LocalTunes-${PKG_ARCH}.tar.gz" "${TMP_DIR}/dl.log" \
+  bash -c 'set -euo pipefail; curl -fsSL "$1" -o "$2"; curl -fsSL "$3" -o "$4"' \
+  _ "$TARBALL_URL" "${TMP_DIR}/${TARBALL_NAME}" "$CHECKSUM_URL" "${TMP_DIR}/SHA256SUMS"
 
-run_with_progress 65 82 "Limpiando y extrayendo en ~/.local/lib/local-tunes" "${TMP_DIR}/extract.log" \
+run_with_progress 60 68 "Verificando integridad (SHA-256)" "${TMP_DIR}/sha.log" \
+  verify_tarball "${TMP_DIR}/${TARBALL_NAME}" "${TMP_DIR}/SHA256SUMS" "$TARBALL_NAME"
+
+run_with_progress 68 82 "Limpiando y extrayendo en ~/.local/lib/local-tunes" "${TMP_DIR}/extract.log" \
   bash -c 'set -euo pipefail; rm -rf "${1:?}"/*; tar -xzf "$2" -C "$1" --strip-components=1; chmod +x "$3"' \
-  _ "$lib" "${TMP_DIR}/LocalTunes-${PKG_ARCH}.tar.gz" "$TARGET_BIN"
+  _ "$lib" "${TMP_DIR}/${TARBALL_NAME}" "$TARGET_BIN"
 
-run_with_progress 82 95 "Configurando lanzador, ícono y desinstalador" "${TMP_DIR}/desktop.log" \
+run_with_progress 82 95 "Configurando lanzador, ícono, actualizador y desinstalador" "${TMP_DIR}/desktop.log" \
   bash -c '
     set -euo pipefail
     curl -fsSL "$1" -o "$2" && chmod +x "$2"
-    curl -fsSL "$3" -o "$4"
+    curl -fsSL "$3" -o "$4" && chmod +x "$4"
     curl -fsSL "$5" -o "$6"
-    sed -i -e "s|^Exec=.*|Exec=$7 %U|" -e "s|^Icon=.*|Icon=l-tunes|" "$6"
-    mv -f "$6" "$8" && chmod 644 "$8"
+    curl -fsSL "$7" -o "$8"
+    sed -i -e "s|^Exec=.*|Exec=$9 %U|" -e "s|^Icon=.*|Icon=l-tunes|" "$8"
+    mv -f "$8" "${10}" && chmod 644 "${10}"
   ' _ \
   "$UNINSTALL_URL" "$TARGET_UNINSTALL" \
+  "$UPDATE_URL" "$TARGET_UPDATE" \
   "$ICON_URL" "$TARGET_ICON" \
   "$DESKTOP_URL" "${TMP_DIR}/l-tunes.desktop" "$TARGET_BIN" "$TARGET_DESKTOP"
 
@@ -298,6 +351,10 @@ case "\${1:-}" in
     ;;
   --uninstall)
     exec "${TARGET_UNINSTALL}"
+    ;;
+  --update|-u)
+    shift
+    exec "${TARGET_UPDATE}" "\$@"
     ;;
 esac
 
@@ -316,12 +373,13 @@ desktop=$TARGET_DESKTOP
 icon=$TARGET_ICON
 cmd=$TARGET_CMD
 uninstall=$TARGET_UNINSTALL
+update=$TARGET_UPDATE
 EOF
 
 draw_bar 100 "Listo: Local Tunes ${RELEASE_TAG}"
 printf "\n"
 info "Instalado en ${lib}"
-info "Versión: ${appId} --version | Desinstalar: ${appId} --uninstall"
+info "Versión: ${appId} --version | Actualizar: ${appId} --update [versión] | Desinstalar: ${appId} --uninstall"
 case ":$PATH:" in
   *":${bin}:"*) ;;
   *) warn "Agrega ${bin} a tu PATH para usar '${appId}' desde la terminal." ;;
